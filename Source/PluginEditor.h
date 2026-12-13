@@ -1,6 +1,19 @@
 #pragma once
 #include "PluginProcessor.h"
 
+struct RewindLnF : public juce::LookAndFeel_V4
+{
+    RewindLnF();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool, bool) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawComboBox (juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    juce::Font getLabelFont (juce::Label&) override { return juce::FontOptions (15.0f); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::FontOptions (15.5f); }
+    juce::Font getPopupMenuFont() override { return juce::FontOptions (16.0f); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return juce::FontOptions (15.5f, juce::Font::bold); }
+};
+
 class WaveView : public juce::Component
 {
 public:
@@ -9,30 +22,30 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
     bool dragHover = false;
-    bool dragging = false;
 private:
+    float liveGain (bool riserSide, float prog, double& phase, double secPerPx) const;
     RewindProcessor& proc;
-    juce::Image cache;
-    const Rendered* cachedFor = nullptr;
-};
-
-struct BigLnF : public juce::LookAndFeel_V4
-{
-    juce::Font getLabelFont (juce::Label& l) override { return juce::FontOptions (l.getFont().getHeight() > 15.0f ? l.getFont().getHeight() : 15.5f); }
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::FontOptions (16.0f); }
-    juce::Font getPopupMenuFont() override { return juce::FontOptions (16.0f); }
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return juce::FontOptions (16.0f, juce::Font::bold); }
+    std::vector<float> peaks;
+    const Rendered* peaksFor = nullptr;
+    int split = 0;
+    bool dragging = false;
 };
 
 class DragOut : public juce::Component
 {
 public:
-    explicit DragOut (RewindProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    DragOut (RewindProcessor& p, int m, juce::String t, juce::Colour c) : proc (p), mask (m), text (std::move (t)), accent (c)
+    { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
     void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
 private:
     RewindProcessor& proc;
+    int mask;
+    juce::String text;
+    juce::Colour accent;
     bool dragging = false;
 };
 
@@ -47,8 +60,8 @@ public:
     void resized() override;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
-    void fileDragEnter (const juce::StringArray&, int, int) override { wave.dragHover = true; repaint(); }
-    void fileDragExit (const juce::StringArray&) override { wave.dragHover = false; repaint(); }
+    void fileDragEnter (const juce::StringArray&, int, int) override { wave.dragHover = true; wave.repaint(); }
+    void fileDragExit (const juce::StringArray&) override { wave.dragHover = false; wave.repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
@@ -71,25 +84,30 @@ private:
         juce::ToggleButton b;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> a;
     };
+    struct Card { juce::String title; juce::Rectangle<int> r; juce::Colour c; };
 
-    void setupKnob (Knob&, const juce::String& id, const juce::String& name, juce::Colour);
-    void setupCombo (Combo&, const juce::String& id, const juce::String& name);
-    void setupToggle (Toggle&, const juce::String& id, const juce::String& name);
+    Knob& knob (const juce::String& id, const juce::String& name, juce::Colour c);
+    Combo& combo (const juce::String& id, const juce::String& name);
+    Toggle& toggle (const juce::String& id, juce::Colour c);
+    void buildChain (const juce::String& pre, juce::Colour c);
+    void layoutChain (const juce::String& pre, juce::Rectangle<int> col, juce::Colour c);
+    void placeKnob (const juce::String& id, juce::Rectangle<int> r);
+    void placeCombo (const juce::String& id, juce::Rectangle<int> r);
+    Card& addCard (const juce::String& title, juce::Rectangle<int> r, juce::Colour c, const juce::String& toggleId = {});
 
     RewindProcessor& proc;
-    BigLnF lnf;
+    RewindLnF lnf;
     WaveView wave;
-    DragOut dragOut;
+    DragOut dragRiser, dragBoth, dragHit;
     juce::TextButton loadBtn { "LOAD SAMPLE" }, playBtn { "PLAY" }, stopBtn { "STOP" };
     juce::Label nameLabel;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    Knob lush, fade, riserVol, noiseVol, fStart, fEnd, fRes, duckDepth, delayFb, delayMix, hitVol, master;
-    Combo length, fType, duckRate, delayTime;
-    Toggle noiseOn, duckOn, delayOn;
-
-    struct Panel { juce::String title; juce::Colour col; juce::Rectangle<int> r; };
-    std::vector<Panel> panels;
+    std::map<juce::String, std::unique_ptr<Knob>> knobs;
+    std::map<juce::String, std::unique_ptr<Combo>> combos;
+    std::map<juce::String, std::unique_ptr<Toggle>> toggles;
+    std::vector<Card> cards;
+    juce::Image backdrop;
 
     float lastKey = -1.0f;
     int settleTicks = 0;
